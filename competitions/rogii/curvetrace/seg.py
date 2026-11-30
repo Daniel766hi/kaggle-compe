@@ -87,6 +87,7 @@ def loss_fn(logits, target, valid, pos_weight=3.0):
 def predict(model, image: np.ndarray, strip=1024, overlap=32, batch=1) -> np.ndarray:
     """Probability map (uint8, 0..255) for a whole scan, processed in row strips."""
     model.eval()
+    dev = next(model.parameters()).device
     H, W, _ = image.shape
     Wp = (W + 7) // 8 * 8
     out = np.zeros((H, W), np.uint8)
@@ -96,7 +97,10 @@ def predict(model, image: np.ndarray, strip=1024, overlap=32, batch=1) -> np.nda
         chunk = image[y0:y1]
         hp = (chunk.shape[0] + 7) // 8 * 8
         chunk = np.pad(chunk, ((0, hp - chunk.shape[0]), (0, Wp - W), (0, 0)), constant_values=255)
-        prob = torch.sigmoid(model(to_tensor(chunk)[None]))[0, 0].numpy()
+        x = to_tensor(chunk)[None].to(dev)
+        with torch.autocast(dev.type, enabled=dev.type == "cuda"):
+            logits = model(x)
+        prob = torch.sigmoid(logits.float())[0, 0].cpu().numpy()
         a = y - y0
         b = a + min(strip, H - y)
         out[y:y + (b - a)] = (prob[a:b, :W] * 255).astype(np.uint8)

@@ -1,0 +1,125 @@
+# %% [markdown]
+# # Tracing well-log curves: a small U-Net and a row-by-row curve tracker (ROGII 2)
+#
+# The task of [ROGII 2 – Wellbore Curve Tracing](https://www.kaggle.com/competitions/rogii-2-wellbore-curve-tracing):
+# take a scanned paper well log (a strip about 1,500 px wide and up to 100,000+ px tall) and return
+# every curve as a separate polyline. The score (Curve-PQ) matches predicted and annotated curves one to one
+# inside 1,600-row windows, so **a curve has to come out as one line**, not as pixels.
+#
+# The pipeline has two steps, and each one is measured separately on batch 12 of the training data (held out):
+#
+# 1. **Segmentation.** A small U-Net (about 0.3 M parameters) predicts which pixels are curve ink. It is
+#    trained on crops sampled *inside the evaluation zone*, the only place where the labels are complete.
+# 2. **Linking.** Well-log curves are almost always single-valued in depth, so instead of skeletonising we
+#    walk the image row by row: each row is cut into runs of ink, open tracks claim the runs of the next
+#    row by position, predicted direction and ink colour (Hungarian assignment, runs may be shared where
+#    curves cross), and a wide run (a horizontal swing) sends the line out to the tip of the swing and back.
+#    Fragments that continue each other are chained afterwards.
+#
+# This notebook runs inference on the test set: the GPU runs the network, CPU workers do the linking.
+# Training and the validation runs are in `competitions/rogii/` of the companion repository.
+
+# %%
+import glob
+import json
+import os
+import sys
+import time
+import zipfile
+from multiprocessing import get_context
+
+import numpy as np
+import pandas as pd
+
+
+def find(name, root="/kaggle/input"):
+    for d, dirs, files in os.walk(root):
+        if name in dirs or name in files:
+            return os.path.join(d, name)
+    return None
+
+
+CODE = os.path.dirname(find("curvetrace"))          # our private dataset: the package + the weights
+sys.path.insert(0, CODE)
+from curvetrace import data, link  # noqa: E402
+
+TEST_ROOT = os.path.dirname(find("sample_submission.csv"))
+WEIGHTS = find("seg_v1.pt")
+WORK = "/kaggle/tmp/masks"
+os.makedirs(WORK, exist_ok=True)
+images = {os.path.basename(p)[:-4]: p for p in glob.glob(os.path.join(TEST_ROOT, "**", "*.tif"), recursive=True)}
+sample = pd.read_csv(os.path.join(TEST_ROOT, "sample_submission.csv"), dtype={"id": str})
+print(f"{len(sample)} test wells, {len(images)} scans found")
+
+# %% [markdown]
+# ## Linking runs in worker processes
+#
+# The workers are started **before** the main process touches CUDA (a CUDA context does not survive `fork`).
+# Each worker reads one thresholded mask from disk, links it into curves and deletes the mask.
+
+# %%
+THR = 128                      # threshold on the 0..255 probability
+PARAMS = link.Params()
+
+
+def link_one(args):
+    iid, mask_path, img_path = args
+    try:
+        with np.load(mask_path) as d:
+            mask = np.unpackbits(d["m"], axis=1, count=int(d["w"]))
+        curves = link.mask_to_curves(mask, data.load_image(img_path), PARAMS)
+        return iid, data.dumps(curves)
+    except Exception as e:      # a failed well is still written, as []
+        print(f"{iid}: {e!r}", flush=True)
+        return iid, "[]"
+    finally:
+        if os.path.exists(mask_path):
+            os.remove(mask_path)
+
+
+pool = get_context("fork").Pool(max(1, os.cpu_count() - 1))
+
+# %% [markdown]
+# ## Segmentation on the GPU, linking on the CPU
+
+# %%
+import torch  # noqa: E402
+
+from curvetrace import seg  # noqa: E402
+
+device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+model = seg.TinyUNet()
+model.load_state_dict(torch.load(WEIGHTS, map_location="cpu"))
+model.to(device).eval()
+
+results, pending = {}, []
+t0 = time.time()
+for k, iid in enumerate(sample.id):
+    if iid not in images:
+        results[iid] = "[]"
+        continue
+    prob = seg.predict(model.to(device), data.load_image(images[iid]), strip=2048)
+    path = os.path.join(WORK, f"{iid}.npz")
+    np.savez(path, m=np.packbits(prob >= THR, axis=1), w=prob.shape[1])
+    pending.append(pool.apply_async(link_one, ((iid, path, images[iid]),)))
+    while sum(not r.ready() for r in pending) > 8:   # keep the disk queue short
+        time.sleep(0.5)
+    if k % 50 == 0:
+        print(f"{k + 1}/{len(sample)} wells, {time.time() - t0:.0f}s", flush=True)
+for r in pending:
+    iid, curves = r.get()
+    results[iid] = curves
+pool.close()
+print(f"done in {time.time() - t0:.0f}s")
+
+# %% [markdown]
+# ## Submission
+#
+# Whole-number coordinates, compact JSON and a zipped csv keep the file small.
+
+# %%
+sub = pd.DataFrame({"id": sample.id, "curves": [results.get(i, "[]") for i in sample.id]})
+with zipfile.ZipFile("/kaggle/working/submission.csv.zip", "w", zipfile.ZIP_DEFLATED) as z:
+    z.writestr("submission.csv", sub.to_csv(index=False))
+n_curves = sub.curves.map(lambda c: len(json.loads(c)))
+print(f"{(n_curves > 0).sum()}/{len(sub)} wells with curves, median {n_curves.median():.0f} curves per well")

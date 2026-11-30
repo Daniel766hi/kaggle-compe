@@ -216,6 +216,13 @@ NOTEBOOKS = {
         "datasets": ["indonesian-political-moves-database-2024-2026"],
         "tags": ["politics", "government", "time series analysis", "data visualization"],
     },
+    "rogii-curves": {
+        "source": "notebooks/rogii_curve_tracing.py",
+        "title": "Tracing Well-Log Curves: U-Net + Row Tracker",
+        "datasets": ["asimandia/rogii-wellbore-test", "rogii-curvetrace"],
+        "tags": ["computer vision", "image segmentation", "energy", "geology"],
+        "gpu": True,
+    },
     "movies": {
         "source": "notebooks/movies_oscars_and_recommender.py",
         "title": "Predicting Best Picture + a Movie Recommender",
@@ -238,7 +245,7 @@ def build_folder(name, owner, public, folder):
         "language": "python",
         "kernel_type": "notebook",
         "is_private": not public,
-        "enable_gpu": False,
+        "enable_gpu": cfg.get("gpu", False),
         "enable_internet": cfg.get("internet", False),
         # "slug" is one of ours; "owner/slug" is someone else's dataset.
         "dataset_sources": [d if "/" in d else f"{owner}/{d}" for d in cfg["datasets"]],

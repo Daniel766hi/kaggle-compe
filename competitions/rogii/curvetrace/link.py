@@ -43,6 +43,7 @@ class Track:
     pts: list = field(default_factory=list)
     vel: float = 0.0
     rows: int = 0
+    shared: int = 0         # consecutive rows this track has shared its run with another track
     ended: bool = False
 
     @property
@@ -62,6 +63,7 @@ class Params:
     chain_dx: float = 25.0  # px
     chain_color: float = 60.0
     simplify: float = 1.0   # Douglas-Peucker tolerance in px
+    max_shared: int = 30    # two tracks on the same run this long are duplicates: keep the longer
 
 
 def _emit(tr: Track, x0, x1, y, p: Params):
@@ -135,7 +137,28 @@ def track_mask(mask: np.ndarray, image: np.ndarray | None = None, p: Params | No
                     t.rows += 1
                     if nshare[j] == 1:
                         t.color = 0.9 * t.color + 0.1 * rc[j]
+                        t.shared = 0
+                    else:
+                        t.shared += 1
                     claimed[j] = True
+                # duplicates: tracks that have followed the same run for max_shared rows
+                if (nshare > 1).any():
+                    groups = {}
+                    for i, j in assigned.items():
+                        if nshare[j] > 1 and active[i].shared >= p.max_shared:
+                            groups.setdefault(j, []).append(i)
+                    for j, idx in groups.items():
+                        if len(idx) < 2:
+                            continue
+                        idx.sort(key=lambda i: -active[i].rows)
+                        for i in idx[1:]:
+                            t = active[i]
+                            cut = y - t.shared
+                            t.pts = [q for q in t.pts if q[1] <= cut]
+                            t.ended = True
+                    if groups:
+                        done.extend(t for t in active if t.ended)
+                        active = [t for t in active if not t.ended]
         for j in np.nonzero(~claimed)[0]:
             t = Track(rx0[j], rx1[j], y, rc[j].copy())
             _emit(t, rx0[j], rx1[j], y, p)

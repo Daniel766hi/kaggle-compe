@@ -1,0 +1,104 @@
+"""A small U-Net that maps a scan to a curve-probability map. Small enough to train and run on CPU.
+
+Training uses only pixels inside the evaluation zone (labels are complete only there).
+"""
+from __future__ import annotations
+
+import numpy as np
+import torch
+import torch.nn as nn
+import torch.nn.functional as F
+
+
+def _block(cin, cout):
+    return nn.Sequential(
+        nn.Conv2d(cin, cout, 3, padding=1, bias=False), nn.BatchNorm2d(cout), nn.ReLU(inplace=True),
+        nn.Conv2d(cout, cout, 3, padding=1, bias=False), nn.BatchNorm2d(cout), nn.ReLU(inplace=True),
+    )
+
+
+class TinyUNet(nn.Module):
+    def __init__(self, ch=(16, 32, 48, 64)):
+        super().__init__()
+        c1, c2, c3, c4 = ch
+        self.e1, self.e2, self.e3, self.e4 = _block(3, c1), _block(c1, c2), _block(c2, c3), _block(c3, c4)
+        self.d3, self.d2, self.d1 = _block(c4 + c3, c3), _block(c3 + c2, c2), _block(c2 + c1, c1)
+        self.head = nn.Conv2d(c1, 1, 1)
+
+    def forward(self, x):
+        e1 = self.e1(x)
+        e2 = self.e2(F.max_pool2d(e1, 2))
+        e3 = self.e3(F.max_pool2d(e2, 2))
+        e4 = self.e4(F.max_pool2d(e3, 2))
+        up = lambda a, b: torch.cat([F.interpolate(a, size=b.shape[-2:], mode="nearest"), b], 1)
+        d3 = self.d3(up(e4, e3))
+        d2 = self.d2(up(d3, e2))
+        d1 = self.d1(up(d2, e1))
+        return self.head(d1)
+
+
+def to_tensor(rgb: np.ndarray) -> torch.Tensor:
+    """(..., H, W, 3) uint8 -> (..., 3, H, W) float in [-1, 1]."""
+    t = torch.from_numpy(np.ascontiguousarray(rgb)).float().div_(127.5).sub_(1.0)
+    return t.movedim(-1, -3)
+
+
+def sample_crops(image, mask, zone, n, size, rng, pos_frac=0.7):
+    """n crops of size x size from inside the zone; most centred on annotated curve pixels."""
+    H, W = mask.shape
+    rects = [(max(0, int(x0)), max(0, int(y0)), min(W - 1, int(x1)), min(H - 1, int(y1))) for x0, y0, x1, y1 in zone]
+    rects = [r for r in rects if r[2] > r[0] and r[3] > r[1]]
+    area = np.array([(r[2] - r[0]) * (r[3] - r[1]) for r in rects], float)
+    zm = np.zeros((H, W), bool)
+    for x0, y0, x1, y1 in rects:
+        zm[y0:y1 + 1, x0:x1 + 1] = True
+    pys, pxs = np.nonzero(mask & zm) if mask.any() else (np.array([]), np.array([]))
+    imgs, msks, vals = [], [], []
+    h = size // 2
+    for _ in range(n):
+        if len(pys) and rng.random() < pos_frac:
+            k = rng.integers(len(pys)); cy, cx = pys[k], pxs[k]
+        else:
+            x0, y0, x1, y1 = rects[rng.choice(len(rects), p=area / area.sum())]
+            cy, cx = rng.integers(y0, y1 + 1), rng.integers(x0, x1 + 1)
+        cy += rng.integers(-h // 2, h // 2 + 1); cx += rng.integers(-h // 2, h // 2 + 1)
+        y0 = int(np.clip(cy - h, 0, max(0, H - size))); x0 = int(np.clip(cx - h, 0, max(0, W - size)))
+        sl = (slice(y0, y0 + size), slice(x0, x0 + size))
+        im, m, v = image[sl], mask[sl], zm[sl]
+        if im.shape[:2] != (size, size):  # tiny image: pad
+            ph, pw = size - im.shape[0], size - im.shape[1]
+            im = np.pad(im, ((0, ph), (0, pw), (0, 0)), constant_values=255)
+            m = np.pad(m, ((0, ph), (0, pw))); v = np.pad(v, ((0, ph), (0, pw)))
+        imgs.append(im); msks.append(m); vals.append(v)
+    return np.stack(imgs), np.stack(msks).astype(np.uint8), np.stack(vals).astype(np.uint8)
+
+
+def loss_fn(logits, target, valid, pos_weight=3.0):
+    bce = F.binary_cross_entropy_with_logits(logits, target, reduction="none",
+                                             pos_weight=torch.tensor(pos_weight))
+    bce = (bce * valid).sum() / valid.sum().clamp(min=1)
+    p = torch.sigmoid(logits) * valid
+    t = target * valid
+    dice = 1 - (2 * (p * t).sum() + 1) / (p.sum() + t.sum() + 1)
+    return bce + dice
+
+
+@torch.no_grad()
+def predict(model, image: np.ndarray, strip=1024, overlap=32, batch=1) -> np.ndarray:
+    """Probability map (uint8, 0..255) for a whole scan, processed in row strips."""
+    model.eval()
+    H, W, _ = image.shape
+    Wp = (W + 7) // 8 * 8
+    out = np.zeros((H, W), np.uint8)
+    y = 0
+    while y < H:
+        y0 = max(0, y - overlap); y1 = min(H, y + strip + overlap)
+        chunk = image[y0:y1]
+        hp = (chunk.shape[0] + 7) // 8 * 8
+        chunk = np.pad(chunk, ((0, hp - chunk.shape[0]), (0, Wp - W), (0, 0)), constant_values=255)
+        prob = torch.sigmoid(model(to_tensor(chunk)[None]))[0, 0].numpy()
+        a = y - y0
+        b = a + min(strip, H - y)
+        out[y:y + (b - a)] = (prob[a:b, :W] * 255).astype(np.uint8)
+        y += strip
+    return out

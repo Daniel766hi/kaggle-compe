@@ -185,6 +185,7 @@ def chain(tracks, p: Params):
     """Chain fragments that continue each other; returns list of curves, each a list of point arrays."""
     items = sorted(tracks, key=lambda t: t.pts[0][1])
     starts = [(t.pts[0][1], t.pts[0][0], t.color) for t in items]
+    sys_ = np.array([s[0] for s in starts], np.float64)
     used = [False] * len(items)
     curves = []
     for i, t in enumerate(items):
@@ -196,11 +197,11 @@ def chain(tracks, p: Params):
         while True:
             ey, ex = cur.pts[-1][1], cur.pts[-1][0]
             best, bc = None, 1e9
-            for j in range(i + 1, len(items)):
+            lo = int(np.searchsorted(sys_, ey, side="right"))
+            hi = int(np.searchsorted(sys_, ey + p.chain_gap, side="right"))
+            for j in range(max(lo, i + 1), hi):
                 sy, sx, sc = starts[j]
-                if sy > ey + p.chain_gap:
-                    break
-                if used[j] or sy <= ey:
+                if used[j]:
                     continue
                 dx = abs(sx - ex)
                 dcol = np.linalg.norm(sc - cur.color)
@@ -255,7 +256,11 @@ def to_polylines(curves, p: Params):
     return out
 
 
-def mask_to_curves(mask, image=None, p: Params | None = None):
+def mask_to_curves(mask, image=None, p: Params | None = None, log=None):
+    import time
     p = p or Params()
+    t = time.time()
     tracks = track_mask(mask, image, p)
+    if log:
+        log(f"tracks={len(tracks)} track_s={time.time()-t:.0f}")
     return to_polylines(chain(tracks, p), p)

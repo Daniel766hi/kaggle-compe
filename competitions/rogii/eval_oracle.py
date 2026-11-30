@@ -19,7 +19,8 @@ def run(args):
     t = time.time()
     m = data.load_mask(os.path.join(masks, f"{iid}.png"))
     im = data.load_image(os.path.join(imgs, f"{iid}.tif"))
-    curves = link.mask_to_curves(m, im, params)
+    curves = link.mask_to_curves(m, im, params, log=lambda s: print(iid, s, flush=True))
+    print(f"{iid} rows={m.shape[0]} curves={len(curves)} {time.time()-t:.0f}s", flush=True)
     return iid, data.dumps(curves), time.time() - t
 
 
@@ -43,7 +44,7 @@ def main():
     ids = [l.strip() for l in open(a.ids) if l.strip()]
     ids = [i for i in ids if os.path.exists(os.path.join(a.imgs, f"{i}.tif")) and os.path.exists(os.path.join(a.masks, f"{i}.png"))]
     with Pool(a.jobs) as pool:
-        res = pool.map(run, [(i, a.imgs, a.masks, p) for i in ids], chunksize=1)
+        res = list(pool.imap_unordered(run, [(i, a.imgs, a.masks, p) for i in ids]))
     sub = pd.DataFrame([(i, c) for i, c, _ in res], columns=["id", "curves"])
     if a.out:
         sub.to_csv(a.out + ".sub.csv", index=False)

@@ -231,6 +231,15 @@ NOTEBOOKS = {
         "gpu": True,
         "internet": True,
     },
+    "rogii-train2": {
+        "source": "notebooks/rogii_train_seg_continue.py",
+        "title": "Well-Log Curve Segmenter: Longer Training",
+        "datasets": ["asimandia/rogii-wellbore-train", "asimandia/rogii-wellbore-test", "rogii-curvetrace"],
+        "kernels": ["well-log-curve-segmenter-training-rogii-2"],
+        "tags": ["computer vision", "image segmentation", "energy", "geology"],
+        "gpu": True,
+        "internet": True,
+    },
     "movies": {
         "source": "notebooks/movies_oscars_and_recommender.py",
         "title": "Predicting Best Picture + a Movie Recommender",
@@ -258,6 +267,7 @@ def build_folder(name, owner, public, folder):
         # "slug" is one of ours; "owner/slug" is someone else's dataset.
         "dataset_sources": [d if "/" in d else f"{owner}/{d}" for d in cfg["datasets"]],
         "model_sources": [f"{owner}/{m}" for m in cfg.get("models", [])],
+        "kernel_sources": [k if "/" in k else f"{owner}/{k}" for k in cfg.get("kernels", [])],
         "keywords": cfg["tags"],
     }
     (folder / "kernel-metadata.json").write_text(json.dumps(metadata, indent=2))

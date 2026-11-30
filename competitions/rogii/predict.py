@@ -44,8 +44,11 @@ def main():
     ap.add_argument("--thr", type=int, default=128, help="threshold on the 0..255 probability")
     ap.add_argument("--set", nargs="*", default=[]); ap.add_argument("--jobs", type=int, default=3)
     ap.add_argument("--threads", type=int, default=4)
+    ap.add_argument("--arch", default="tiny", help='"tiny" or "smp:resnet34"')
+    ap.add_argument("--max_width", type=int, default=0, help="shrink wider scans to this width before the network")
     ap.add_argument("--well_timeout", type=int, default=900, help="seconds to wait for one well's linking")
     ap.add_argument("--score", action="store_true"); ap.add_argument("--sub"); ap.add_argument("--per_well")
+    ap.add_argument("--save_csv", help="also write the predictions as a plain csv (for diagnostics)")
     a = ap.parse_args()
     imgs = {os.path.basename(p)[:-4]: p for p in glob.glob(os.path.join(a.imgs, "**", "*.tif"), recursive=True)}
     if a.ids:
@@ -60,10 +63,10 @@ def main():
         import torch
         from curvetrace import seg
         torch.set_num_threads(a.threads)
-        model = seg.TinyUNet(); model.load_state_dict(torch.load(a.model, map_location="cpu")); model.eval()
+        model = seg.build_model(a.arch); model.load_state_dict(torch.load(a.model, map_location="cpu")); model.eval()
         t0 = time.time()
         for k, i in enumerate(todo):
-            np.save(os.path.join(a.cache, f"{i}.npy"), seg.predict(model, data.load_image(imgs[i])))
+            np.save(os.path.join(a.cache, f"{i}.npy"), seg.predict(model, data.load_image(imgs[i]), max_width=a.max_width))
             if k % 10 == 0:
                 print(f"net {k+1}/{len(todo)} {time.time()-t0:.0f}s", flush=True)
     p = link.Params()
@@ -82,6 +85,8 @@ def main():
                 res[iid] = "[]"
     print(f"linked {len(res)} wells in {time.time()-t0:.0f}s", flush=True)
     sub = pd.DataFrame({"id": ids, "curves": [res.get(i, "[]") for i in ids]})
+    if a.save_csv:
+        sub.to_csv(a.save_csv, index=False)
     if a.score:
         sys.path.insert(0, a.data)
         import metric

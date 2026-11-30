@@ -48,6 +48,20 @@ def build_model(arch: str = "tiny") -> nn.Module:
     raise ValueError(arch)
 
 
+def _resize_rows(a: np.ndarray, H: int, W: int, area: bool) -> np.ndarray:
+    """cv2.resize to (H, W) in row blocks (cv2 refuses images taller than 32,767 rows)."""
+    import cv2
+    interp = cv2.INTER_AREA if area else cv2.INTER_LINEAR
+    h = a.shape[0]
+    block = 16384
+    out = []
+    for y0 in range(0, H, block):
+        y1 = min(H, y0 + block)
+        s0 = int(np.floor(y0 * h / H)); s1 = max(s0 + 1, min(h, int(np.ceil(y1 * h / H))))
+        out.append(cv2.resize(np.ascontiguousarray(a[s0:s1]), (W, y1 - y0), interpolation=interp))
+    return np.concatenate(out)
+
+
 def to_tensor(rgb: np.ndarray) -> torch.Tensor:
     """(..., H, W, 3) uint8 -> (..., 3, H, W) float in [-1, 1]."""
     t = torch.from_numpy(np.ascontiguousarray(rgb)).float().div_(127.5).sub_(1.0)
@@ -95,8 +109,15 @@ def loss_fn(logits, target, valid, pos_weight=3.0):
 
 
 @torch.no_grad()
-def predict(model, image: np.ndarray, strip=1024, overlap=32, batch=1, mult=32) -> np.ndarray:
-    """Probability map (uint8, 0..255) for a whole scan, processed in row strips."""
+def predict(model, image: np.ndarray, strip=1024, overlap=32, batch=1, mult=32, max_width=0) -> np.ndarray:
+    """Probability map (uint8, 0..255) for a whole scan, processed in row strips.
+    max_width > 0: scans wider than this are shrunk to that width first (the model was trained on typical
+    scans, ~1,100-1,700 px wide) and the probability map is scaled back to the original size."""
+    if max_width and image.shape[1] > max_width:
+        H0, W0 = image.shape[:2]
+        f = max_width / W0
+        small = _resize_rows(image, max(1, round(H0 * f)), max_width, area=True)
+        return _resize_rows(predict(model, small, strip, overlap, batch, mult, 0), H0, W0, area=False)
     model.eval()
     dev = next(model.parameters()).device
     H, W, _ = image.shape

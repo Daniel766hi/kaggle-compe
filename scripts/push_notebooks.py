@@ -162,6 +162,18 @@ NOTEBOOKS = {
         "datasets": ["central-bank-policy-rates-daily-bis"],
         "tags": ["finance", "banking", "economics", "time series analysis"],
     },
+    "imf-weo": {
+        "source": "notebooks/imf_outlook.py",
+        "title": "The IMF's Outlook: Growth, Inflation, Debt",
+        "datasets": ["imf-world-economic-outlook-forecasts"],
+        "tags": ["economics", "finance", "time series analysis", "data visualization"],
+    },
+    "ilo-labour": {
+        "source": "notebooks/world_labour.py",
+        "title": "Jobs, Productivity and Pay: ASEAN vs the World",
+        "datasets": ["world-labour-markets-wages-ilostat"],
+        "tags": ["economics", "government", "data visualization", "exploratory data analysis"],
+    },
     "olist-promise": {
         "source": "notebooks/olist_promise_cliff.py",
         "title": "The Promise Cliff: Delivery Dates vs Reviews",

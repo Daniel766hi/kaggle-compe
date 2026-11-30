@@ -36,7 +36,8 @@ draws), so configs are compared by the mean of several draws, not by one score. 
 | 2026-11-25 | 58893013 | `agent/locate` draw 19 | 5bf7501e | 0.17 | 10 | locate mean of 19 draws 9.58; scored after ~33 h |
 | 2026-11-26 | 58970132 | `agent/locate` draw 20 | 5bf7501e | 0.15 | 9 | locate mean of 20 draws 9.55; scored after ~31 h |
 | 2026-11-28 | 59038956 | `agent/locate` draw 21 | 5bf7501e | 0.17 | 10 | locate mean of 21 draws 9.57; scored after ~31 h |
-| 2026-11-29 | pending | `agent/locate` draw 22 (59106082) | 5bf7501e | | | |
+| 2026-11-29 | 59106082 | `agent/locate` draw 22 | 5bf7501e | 0.15 | 9 | locate mean of 22 draws 9.55; scored after ~31 h |
+| 2026-11-30 | pending | `agent/locate` draw 23 (59174624) | 5bf7501e | | | |
 
 Reference means from the census (2026-10-22): Budget-Fit 10.00 over 10 draws; Budget-Aware v2 8.71
 over 7 later draws (first draw 13).

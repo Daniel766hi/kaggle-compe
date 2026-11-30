@@ -71,8 +71,8 @@ class Params:
     layer_angle: float = 14.0  # merge colour clusters closer than this (degrees)
     layer_min: float = 0.02    # a colour must hold this share of ink pixels to get its own layer
     neutral_angle: float = 20.0  # ink this close to grey (degrees) is one "neutral" layer, never split by hue
-    min_len: float = 200.0  # drop fragments whose polyline is shorter than this (px)
-    redundant: float = 0.95  # drop a fragment if this share of it lies within `rad` px of longer ones
+    min_len: float = 700.0  # drop fragments whose polyline is shorter than this (px)
+    redundant: float = 0.6  # drop a fragment if this share of it lies within `rad` px of longer ones
     rad: int = 3
 
 

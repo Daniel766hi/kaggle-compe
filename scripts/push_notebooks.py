@@ -223,6 +223,14 @@ NOTEBOOKS = {
         "tags": ["computer vision", "image segmentation", "energy", "geology"],
         "gpu": True,
     },
+    "rogii-train": {
+        "source": "notebooks/rogii_train_seg.py",
+        "title": "Well-Log Curve Segmenter: Training (ROGII 2)",
+        "datasets": ["asimandia/rogii-wellbore-train", "asimandia/rogii-wellbore-test", "rogii-curvetrace"],
+        "tags": ["computer vision", "image segmentation", "energy", "geology"],
+        "gpu": True,
+        "internet": True,
+    },
     "movies": {
         "source": "notebooks/movies_oscars_and_recommender.py",
         "title": "Predicting Best Picture + a Movie Recommender",

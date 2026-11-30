@@ -37,6 +37,17 @@ class TinyUNet(nn.Module):
         return self.head(d1)
 
 
+def build_model(arch: str = "tiny") -> nn.Module:
+    """"tiny" (our 0.3 M-parameter U-Net) or "smp:<encoder>" (segmentation_models_pytorch U-Net,
+    e.g. "smp:resnet34"; ImageNet weights are loaded only when training starts from scratch)."""
+    if arch == "tiny":
+        return TinyUNet()
+    if arch.startswith("smp:"):
+        import segmentation_models_pytorch as smp
+        return smp.Unet(arch[4:], encoder_weights=None, in_channels=3, classes=1)
+    raise ValueError(arch)
+
+
 def to_tensor(rgb: np.ndarray) -> torch.Tensor:
     """(..., H, W, 3) uint8 -> (..., 3, H, W) float in [-1, 1]."""
     t = torch.from_numpy(np.ascontiguousarray(rgb)).float().div_(127.5).sub_(1.0)
@@ -84,18 +95,18 @@ def loss_fn(logits, target, valid, pos_weight=3.0):
 
 
 @torch.no_grad()
-def predict(model, image: np.ndarray, strip=1024, overlap=32, batch=1) -> np.ndarray:
+def predict(model, image: np.ndarray, strip=1024, overlap=32, batch=1, mult=32) -> np.ndarray:
     """Probability map (uint8, 0..255) for a whole scan, processed in row strips."""
     model.eval()
     dev = next(model.parameters()).device
     H, W, _ = image.shape
-    Wp = (W + 7) // 8 * 8
+    Wp = (W + mult - 1) // mult * mult
     out = np.zeros((H, W), np.uint8)
     y = 0
     while y < H:
         y0 = max(0, y - overlap); y1 = min(H, y + strip + overlap)
         chunk = image[y0:y1]
-        hp = (chunk.shape[0] + 7) // 8 * 8
+        hp = (chunk.shape[0] + mult - 1) // mult * mult
         chunk = np.pad(chunk, ((0, hp - chunk.shape[0]), (0, Wp - W), (0, 0)), constant_values=255)
         x = to_tensor(chunk)[None].to(dev)
         with torch.autocast(dev.type, enabled=dev.type == "cuda"):

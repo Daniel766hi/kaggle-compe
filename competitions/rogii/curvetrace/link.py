@@ -64,9 +64,14 @@ class Params:
     chain_dx: float = 25.0  # px
     chain_color: float = 60.0
     simplify: float = 1.0   # Douglas-Peucker tolerance in px
-    max_shared: int = 30    # two tracks on the same run this long are duplicates: keep the longer
+    max_shared: int = 100000  # two tracks on the same run this long are duplicates: keep the longer
+    layers: bool = False    # split the mask by ink colour and track each colour separately (tried: worse, see README)
+    layer_k: int = 10       # k-means clusters before merging
+    layer_angle: float = 14.0  # merge colour clusters closer than this (degrees)
+    layer_min: float = 0.02    # a colour must hold this share of ink pixels to get its own layer
+    neutral_angle: float = 20.0  # ink this close to grey (degrees) is one "neutral" layer, never split by hue
     min_len: float = 200.0  # drop fragments whose polyline is shorter than this (px)
-    redundant: float = 0.7  # drop a fragment if this share of it lies within `rad` px of longer ones
+    redundant: float = 0.95  # drop a fragment if this share of it lies within `rad` px of longer ones
     rad: int = 3
 
 
@@ -247,7 +252,20 @@ def chain(tracks, p: Params):
     return curves
 
 
+def _split_long(s: np.ndarray, limit: float = 1_600_000.0):
+    """Split one polyline part into consecutive parts of at most `limit` px (the per-part length limit)."""
+    if len(s) < 2:
+        return [s]
+    cs = np.concatenate([[0.0], np.cumsum(np.hypot(*np.diff(s, axis=0).T))])
+    if cs[-1] <= limit:
+        return [s]
+    cut = np.searchsorted(cs, np.arange(limit, cs[-1], limit))
+    b = [0] + [int(c) for c in cut if 0 < c < len(s) - 1] + [len(s) - 1]
+    return [s[i:j + 1] for i, j in zip(b[:-1], b[1:]) if j > i]  # neighbours share the cut point
+
+
 MAX_POINTS = 4_500_000  # the limit is 5,000,000 per well; keep a margin
+MAX_LENGTH = 1_800_000  # one curve may be at most 2,000,000 px long
 
 
 def to_polylines(curves, p: Params):
@@ -265,14 +283,15 @@ def to_polylines(curves, p: Params):
         import heapq
         spans = [(min(s[:, 1].min() for s in segs), max(s[:, 1].max() for s in segs)) for segs in polys]
         order = sorted(range(len(polys)), key=lambda k: spans[k][0])
-        slots, heap = [], []  # heap of (last hi, slot index)
+        plen = [sum(float(np.hypot(*np.diff(s, axis=0).T).sum()) for s in segs) for segs in polys]
+        slots, slen, heap = [], [], []  # heap of (last hi, slot index); slen: path length per slot
         for k in order:
             lo, hi = spans[k]
-            if heap and heap[0][0] < lo - 1600:
+            if heap and heap[0][0] < lo - 1600 and slen[heap[0][1]] + plen[k] < MAX_LENGTH:
                 _, si = heapq.heappop(heap)
-                slots[si].extend(polys[k])
+                slots[si].extend(polys[k]); slen[si] += plen[k]
             else:
-                si = len(slots); slots.append(list(polys[k]))
+                si = len(slots); slots.append(list(polys[k])); slen.append(plen[k])
             heapq.heappush(heap, (hi, si))
         if len(slots) > MAX_CURVES:  # still too many: keep the longest
             slots.sort(key=lambda segs: -sum(np.abs(np.diff(s, axis=0)).sum() for s in segs))
@@ -281,6 +300,7 @@ def to_polylines(curves, p: Params):
     out = []
     for segs in polys:
         c = []
+        segs = [piece for s in segs for piece in _split_long(s)]
         for k, s in enumerate(segs):
             if k:
                 c.append(None)
@@ -323,11 +343,83 @@ def prune(tracks, shape, p: Params):
     return keep
 
 
+def _ink_dirs(cols: np.ndarray):
+    """Direction of ink colours away from paper white (unit vectors) and their strength."""
+    d = 255.0 - cols.astype(np.float32)
+    n = np.linalg.norm(d, axis=1)
+    return d / np.maximum(n, 1e-3)[:, None], n
+
+
+def color_labels(mask: np.ndarray, image: np.ndarray, p: Params, seed: int = 0):
+    """Label every mask pixel with an ink colour (0..K-1). Returns (ys, xs, labels, K)."""
+    ys, xs = np.nonzero(mask)
+    if len(ys) == 0:
+        return ys, xs, np.zeros(0, np.int64), 0
+    u, n = _ink_dirs(image[ys, xs])
+    rng = np.random.default_rng(seed)
+    grey = np.ones(3, np.float32) / np.sqrt(3)
+    neutral = (u @ grey) >= np.cos(np.deg2rad(p.neutral_angle))
+    strong = np.nonzero((n > 80) & ~neutral)[0]
+    if len(strong) < 50:
+        return ys, xs, np.zeros(len(ys), np.int64), 1
+    u = u.copy(); u[neutral] = 0  # neutral pixels are labelled separately below
+    sample = u[rng.choice(strong, size=min(60000, len(strong)), replace=False)]
+    # spherical k-means
+    k = min(p.layer_k, len(sample))
+    C = sample[rng.choice(len(sample), k, replace=False)]
+    for _ in range(25):
+        lab = np.argmax(sample @ C.T, axis=1)
+        for j in range(k):
+            m = lab == j
+            if m.any():
+                v = sample[m].mean(0); C[j] = v / max(np.linalg.norm(v), 1e-6)
+    lab = np.argmax(sample @ C.T, axis=1)
+    share = np.bincount(lab, minlength=k) / len(lab)
+    # merge close directions (largest first), drop tiny clusters into their nearest neighbour
+    order = np.argsort(-share)
+    cos_t = np.cos(np.deg2rad(p.layer_angle))
+    centers, weights = [], []
+    for j in order:
+        if share[j] == 0:
+            continue
+        if centers:
+            sims = np.array([C[j] @ c for c in centers])
+            i = int(np.argmax(sims))
+            if sims[i] >= cos_t or share[j] < p.layer_min:
+                w = weights[i] + share[j]
+                v = centers[i] * weights[i] + C[j] * share[j]
+                centers[i] = v / np.linalg.norm(v); weights[i] = w
+                continue
+        centers.append(C[j].copy()); weights.append(share[j])
+    centers = np.stack(centers)
+    lab = np.argmax(u @ centers.T, axis=1)
+    lab[neutral] = len(centers)            # the neutral layer
+    # one label per horizontal run (from its strongest-ink pixel): edges of a line take the core's colour
+    starts = np.flatnonzero(np.r_[True, (ys[1:] != ys[:-1]) | (xs[1:] != xs[:-1] + 1)])
+    run_id = np.cumsum(np.isin(np.arange(len(ys)), starts)) - 1
+    best = np.zeros(len(starts), np.int64)
+    order = np.lexsort((-n, run_id))           # within each run, strongest first
+    first = np.r_[True, run_id[order][1:] != run_id[order][:-1]]
+    best[run_id[order][first]] = order[first]
+    return ys, xs, lab[best[run_id]], len(centers) + 1
+
+
 def mask_to_curves(mask, image=None, p: Params | None = None, log=None):
     import time
     p = p or Params()
     t = time.time()
-    tracks = track_mask(mask, image, p)
+    if p.layers and image is not None:
+        ys, xs, lab, K = color_labels(mask, image, p)
+        tracks = []
+        for j in range(K):
+            sub = np.zeros(mask.shape, np.uint8)
+            sel = lab == j
+            sub[ys[sel], xs[sel]] = 1
+            tracks += track_mask(sub, image, p)
+        if log:
+            log(f"layers={K}")
+    else:
+        tracks = track_mask(mask, image, p)
     n0 = len(tracks)
     tracks = prune(tracks, mask.shape, p)
     if log:

@@ -43,6 +43,7 @@ class Track:
     pts: list = field(default_factory=list)
     vel: float = 0.0
     rows: int = 0
+    lx: float = -1.0        # x of the last emitted point
     shared: int = 0         # consecutive rows this track has shared its run with another track
     ended: bool = False
 
@@ -64,16 +65,21 @@ class Params:
     chain_color: float = 60.0
     simplify: float = 1.0   # Douglas-Peucker tolerance in px
     max_shared: int = 30    # two tracks on the same run this long are duplicates: keep the longer
+    min_len: float = 200.0  # drop fragments whose polyline is shorter than this (px)
+    redundant: float = 0.7  # drop a fragment if this share of it lies within `rad` px of longer ones
+    rad: int = 3
 
 
 def _emit(tr: Track, x0, x1, y, p: Params):
+    ref = tr.lx if tr.lx >= 0 else tr.c
     if x1 - x0 + 1 > p.wide:
         # horizontal swing: go to the end farther from where we were, then come back
-        near, far = (x0, x1) if abs(x0 - tr.c) <= abs(x1 - tr.c) else (x1, x0)
+        near, far = (x0, x1) if abs(x0 - ref) <= abs(x1 - ref) else (x1, x0)
         tr.pts.append((near, y))
         tr.pts.append((far, y))
     else:
         tr.pts.append((0.5 * (x0 + x1), y))
+    tr.lx = tr.pts[-1][0]
 
 
 def track_mask(mask: np.ndarray, image: np.ndarray | None = None, p: Params | None = None):
@@ -126,13 +132,13 @@ def track_mask(mask: np.ndarray, image: np.ndarray | None = None, p: Params | No
                     t = active[i]
                     x0, x1 = rx0[j], rx1[j]
                     _emit(t, x0, x1, y, p)
-                    newc = 0.5 * (x0 + x1) if x1 - x0 + 1 <= p.wide else t.pts[-1][0]
-                    t.vel = 0.5 * t.vel + 0.5 * (newc - t.c) / max(1, y - t.y) if x1 - x0 + 1 <= p.wide else 0.0
-                    # keep the track narrow after a swing: centre on the far end
-                    if x1 - x0 + 1 > p.wide:
-                        t.x0 = t.x1 = newc
+                    if x1 - x0 + 1 <= p.wide:
+                        t.vel = 0.5 * t.vel + 0.5 * (0.5 * (x0 + x1) - t.c) / max(1, y - t.y)
                     else:
-                        t.x0, t.x1 = x0, x1
+                        t.vel = 0.0
+                    # after a swing the track keeps the whole run as its span, so that the return
+                    # stroke on the next rows (anywhere along the swing) still continues this track
+                    t.x0, t.x1 = x0, x1
                     t.y = y
                     t.rows += 1
                     if nshare[j] == 1:
@@ -283,11 +289,49 @@ def to_polylines(curves, p: Params):
     return out
 
 
+def _resample(pts: np.ndarray) -> np.ndarray:
+    """Points every ~1 px along a polyline (integer pixel coordinates)."""
+    if len(pts) < 2:
+        return pts.astype(np.int64)
+    seg = np.hypot(*np.diff(pts, axis=0).T)
+    n = np.maximum(1, np.ceil(seg).astype(int))
+    t = np.concatenate([np.linspace(0, 1, k, endpoint=False) for k in n] + [[1.0]])
+    idx = np.concatenate([np.full(k, i) for i, k in enumerate(n)] + [[len(seg) - 1]])
+    out = pts[idx] + (pts[np.minimum(idx + 1, len(pts) - 1)] - pts[idx]) * t[:, None]
+    return np.rint(out).astype(np.int64)
+
+
+def prune(tracks, shape, p: Params):
+    """Drop short fragments and fragments that mostly repeat longer ones (they would score as spurious)."""
+    items = []
+    for t in tracks:
+        r = _resample(np.asarray(t.pts, np.float32))
+        if len(r) >= max(2, p.min_len):
+            items.append((len(r), t, r))
+    items.sort(key=lambda z: -z[0])
+    H, W = shape
+    claimed = np.zeros((H, W), bool)
+    keep = []
+    for _, t, r in items:
+        x = np.clip(r[:, 0], 0, W - 1); y = np.clip(r[:, 1], 0, H - 1)
+        if claimed[y, x].mean() >= p.redundant:
+            continue
+        keep.append(t)
+        for dy in range(-p.rad, p.rad + 1):
+            for dx in range(-p.rad, p.rad + 1):
+                claimed[np.clip(y + dy, 0, H - 1), np.clip(x + dx, 0, W - 1)] = True
+    return keep
+
+
 def mask_to_curves(mask, image=None, p: Params | None = None, log=None):
     import time
     p = p or Params()
     t = time.time()
     tracks = track_mask(mask, image, p)
+    n0 = len(tracks)
+    tracks = prune(tracks, mask.shape, p)
+    if log:
+        log(f"pruned {n0} -> {len(tracks)}")
     if log:
         log(f"tracks={len(tracks)} track_s={time.time()-t:.0f}")
     return to_polylines(chain(tracks, p), p)

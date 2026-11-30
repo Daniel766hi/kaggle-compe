@@ -231,20 +231,24 @@ def to_polylines(curves, p: Params):
             break
         eps *= 2
     if len(polys) > MAX_CURVES:
-        # pack depth-disjoint curves into shared slots (first-fit by start depth), longest first
-        def span(segs):
-            return min(s[:, 1].min() for s in segs), max(s[:, 1].max() for s in segs)
-        polys.sort(key=lambda segs: -sum(np.abs(np.diff(s, axis=0)).sum() for s in segs))
-        slots = []  # (list of (lo, hi), segs)
-        for segs in polys:
-            lo, hi = span(segs)
-            for sl in slots:
-                if all(hi < a - 1600 or lo > b + 1600 for a, b in sl[0]):
-                    sl[0].append((lo, hi)); sl[1].extend(segs)
-                    break
+        # Pack curves that are far apart in depth (> one 1600-row scoring window) into one curve with
+        # None gaps: they never share a window, so matching is unaffected. Heap first-fit by start depth.
+        import heapq
+        spans = [(min(s[:, 1].min() for s in segs), max(s[:, 1].max() for s in segs)) for segs in polys]
+        order = sorted(range(len(polys)), key=lambda k: spans[k][0])
+        slots, heap = [], []  # heap of (last hi, slot index)
+        for k in order:
+            lo, hi = spans[k]
+            if heap and heap[0][0] < lo - 1600:
+                _, si = heapq.heappop(heap)
+                slots[si].extend(polys[k])
             else:
-                slots.append([[(lo, hi)], list(segs)])
-        polys = [sorted(sl[1], key=lambda s: s[0, 1]) for sl in slots][:MAX_CURVES]
+                si = len(slots); slots.append(list(polys[k]))
+            heapq.heappush(heap, (hi, si))
+        if len(slots) > MAX_CURVES:  # still too many: keep the longest
+            slots.sort(key=lambda segs: -sum(np.abs(np.diff(s, axis=0)).sum() for s in segs))
+            slots = slots[:MAX_CURVES]
+        polys = slots
     out = []
     for segs in polys:
         c = []

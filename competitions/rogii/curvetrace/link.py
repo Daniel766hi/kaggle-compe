@@ -64,7 +64,8 @@ class Params:
     chain_dx: float = 25.0  # px
     chain_color: float = 60.0
     simplify: float = 1.0   # Douglas-Peucker tolerance in px
-    max_shared: int = 100000  # two tracks on the same run this long are duplicates: keep the longer
+    max_shared: int = 1000  # two tracks on the same run this long are duplicates: keep the longer
+    max_active: int = 300   # safety: never keep more open tracks than this (the shortest are ended)
     layers: bool = False    # split the mask by ink colour and track each colour separately (tried: worse, see README)
     layer_k: int = 10       # k-means clusters before merging
     layer_angle: float = 14.0  # merge colour clusters closer than this (degrees)
@@ -170,6 +171,9 @@ def track_mask(mask: np.ndarray, image: np.ndarray | None = None, p: Params | No
                     if groups:
                         done.extend(t for t in active if t.ended)
                         active = [t for t in active if not t.ended]
+        if len(active) > p.max_active:
+            active.sort(key=lambda t: -t.rows)
+            done.extend(active[p.max_active:]); active = active[:p.max_active]
         for j in np.nonzero(~claimed)[0]:
             t = Track(rx0[j], rx1[j], y, rc[j].copy())
             _emit(t, rx0[j], rx1[j], y, p)

@@ -44,6 +44,7 @@ def main():
     ap.add_argument("--thr", type=int, default=128, help="threshold on the 0..255 probability")
     ap.add_argument("--set", nargs="*", default=[]); ap.add_argument("--jobs", type=int, default=3)
     ap.add_argument("--threads", type=int, default=4)
+    ap.add_argument("--well_timeout", type=int, default=900, help="seconds to wait for one well's linking")
     ap.add_argument("--score", action="store_true"); ap.add_argument("--sub"); ap.add_argument("--per_well")
     a = ap.parse_args()
     imgs = {os.path.basename(p)[:-4]: p for p in glob.glob(os.path.join(a.imgs, "**", "*.tif"), recursive=True)}
@@ -70,8 +71,15 @@ def main():
         k, v = kv.split("="); setattr(p, k, type(getattr(p, k))(v))
     jobs = [(i, imgs[i], os.path.join(a.cache, f"{i}.npy")) for i in ids if i in imgs]
     t0 = time.time()
-    with Pool(a.jobs, initializer=_init, initargs=(p, a.thr)) as pool:
-        res = dict(pool.imap_unordered(_link, jobs))
+    res = {}
+    with Pool(a.jobs, initializer=_init, initargs=(p, a.thr), maxtasksperchild=20) as pool:
+        pending = [(j[0], pool.apply_async(_link, (j,))) for j in jobs]
+        for iid, r in pending:
+            try:
+                res[iid] = r.get(timeout=a.well_timeout)[1]
+            except Exception as e:  # a worker that died or hung: the well is written as []
+                print(f"{iid}: no result ({e!r})", flush=True)
+                res[iid] = "[]"
     print(f"linked {len(res)} wells in {time.time()-t0:.0f}s", flush=True)
     sub = pd.DataFrame({"id": ids, "curves": [res.get(i, "[]") for i in ids]})
     if a.score:

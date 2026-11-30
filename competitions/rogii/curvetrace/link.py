@@ -60,8 +60,8 @@ class Params:
     w_color: float = 0.15   # weight of the colour distance (0..441) in the matching cost
     min_rows: int = 20      # drop tracks supported by fewer rows ...
     min_extent: int = 40    # ... unless their polyline is at least this long
-    chain_gap: int = 60     # rows between the end of one fragment and the start of the next
-    chain_dx: float = 25.0  # px
+    chain_gap: int = 150    # rows between the end of one fragment and the start of the next
+    chain_dx: float = 40.0  # px
     chain_color: float = 60.0
     simplify: float = 1.0   # Douglas-Peucker tolerance in px
     max_shared: int = 1000  # two tracks on the same run this long are duplicates: keep the longer

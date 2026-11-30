@@ -94,17 +94,22 @@ def crops_for(args):
         return None
 
 
+CACHE = find("crops_X.npy")       # a crop cache saved by an earlier run of this notebook, if attached
 t0 = time.time()
 X = np.zeros((len(chosen) * CROPS_PER_WELL, CROP, CROP, 3), np.uint8)
 L = np.zeros((len(chosen) * CROPS_PER_WELL, CROP, CROP), np.uint8)
 n = 0
-with get_context("fork").Pool(4) as pool:
-    for k, r in enumerate(pool.imap_unordered(crops_for, [(i, SEED * 100000 + j) for j, i in enumerate(chosen)])):
-        if r is not None:
-            X[n:n + len(r[0])], L[n:n + len(r[0])] = r; n += len(r[0])
-        if k % 200 == 0:
-            print(f"{k}/{len(chosen)} wells, {time.time() - t0:.0f}s", flush=True)
-X, L = X[:n], L[:n]
+if CACHE:
+    X = np.load(CACHE); L = np.load(CACHE.replace("crops_X", "crops_L")); n = len(X)
+else:
+    with get_context("fork").Pool(4) as pool:
+        for k, r in enumerate(pool.imap_unordered(crops_for, [(i, SEED * 100000 + j) for j, i in enumerate(chosen)])):
+            if r is not None:
+                X[n:n + len(r[0])], L[n:n + len(r[0])] = r; n += len(r[0])
+            if k % 200 == 0:
+                print(f"{k}/{len(chosen)} wells, {time.time() - t0:.0f}s", flush=True)
+    X, L = X[:n], L[:n]
+    np.save(os.path.join(OUT, "crops_X.npy"), X); np.save(os.path.join(OUT, "crops_L.npy"), L)
 print(f"{n} crops, curve share in zone {(L == 2).sum() / max(1, (L > 0).sum()):.3f}, {time.time() - t0:.0f}s")
 
 # %% [markdown]
@@ -130,6 +135,7 @@ def batch(idx):
     if rng.random() < 0.5:
         x = x[..., rng.permutation(3)]
     x = np.clip(x * rng.uniform(0.75, 1.25, (len(idx), 1, 1, 3)) + rng.uniform(-30, 30, (len(idx), 1, 1, 1)), 0, 255)
+    x = x.astype(np.float32)
     if rng.random() < 0.5:
         x, lab = x[:, :, ::-1], lab[:, :, ::-1]
     if rng.random() < 0.5:

@@ -39,7 +39,7 @@ Validation uses 60 wells from batch 12 (random, seed 0), never used in training.
 | same + shrink scans wider than 1,700 px | same | 0.653 |
 | ResNet-34, +36k steps (submission 2: **public LB 0.6525**, rank 90 of 200) | same | 0.671 |
 | ResNet-34, +36k steps on 3,740 wells | same | 0.674 |
-| **Average of the last two models** | same | **0.687** |
+| **Average of the last two models** (submission 3: **public LB 0.6630**, rank 91 of 203) | same | **0.687** |
 
 Where the rest goes: wells with bundles of 15+ curves (cement-bond logs) score about 0.45, and real curves that
 annotators did not trace still count as spurious. Even on perfect masks the linker stops at 0.855, so getting much
@@ -47,6 +47,11 @@ higher needs per-curve identity from the model, not only a better binary mask.
 
 ## Next steps
 
-1. Train the segmenter on Kaggle's free GPU with all 11 training batches, plus a wider network and longer training.
-2. Tune the linker on the cached probability maps (gap tolerance, chaining, swing width, pruning).
-3. Classify tracks as curve or not curve (grid lines, text, track borders), to cut spurious curves inside the zone.
+1. **Per-curve identity instead of a binary mask.** Even perfect masks stop at 0.855, below the leaderboard top
+   (0.90), so the model has to separate curves itself. Options: an embedding head trained so that pixels of one
+   annotated curve cluster together, or per-pixel direction and offset heads that the tracker can follow through
+   crossings and bundles.
+2. **Learn which curves annotators trace.** Unannotated real curves inside the zone count as spurious. A small
+   classifier per tracked curve (colour, style, length, track position) could drop the ones that are usually not
+   traced.
+3. **Cheaper inference.** About 5 h per test run, mostly CPU linking. Faster linking frees GPU quota for training.

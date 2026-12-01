@@ -220,7 +220,7 @@ NOTEBOOKS = {
         "source": "notebooks/rogii_curve_tracing.py",
         "title": "Tracing Well-Log Curves: U-Net + Row Tracker",
         "datasets": ["asimandia/rogii-wellbore-test", "rogii-curvetrace"],
-        "kernels": ["well-log-curve-segmenter-longer-training"],
+        "kernels": ["well-log-curve-segmenter-longer-training", "well-log-curve-segmenter-more-wells"],
         "tags": ["computer vision", "image segmentation", "energy", "geology"],
         "gpu": True,
         "internet": True,

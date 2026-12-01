@@ -8,7 +8,8 @@
 #
 # The pipeline has two steps, and each one is measured separately on batch 12 of the training data (held out):
 #
-# 1. **Segmentation.** A U-Net with a ResNet-34 encoder predicts which pixels are curve ink. It is trained on
+# 1. **Segmentation.** Two U-Nets with a ResNet-34 encoder (from two training runs, maps averaged) predict
+#    which pixels are curve ink. It is trained on
 #    crops from 2,200 wells sampled *inside the evaluation zone*, the only place where the labels are complete
 #    (training notebook: "Well-Log Curve Segmenter"). Unusually wide scans are shrunk to 1,700 px first.
 # 2. **Linking.** Well-log curves are almost always single-valued in depth, so instead of skeletonising we
@@ -47,8 +48,17 @@ sys.path.insert(0, CODE)
 from curvetrace import data, link  # noqa: E402
 
 TEST_ROOT = os.path.dirname(find("sample_submission.csv"))
-WEIGHTS = find("seg_r34.pt")        # output of the training notebook
+def find_in(name, slug, root="/kaggle/input"):
+    for d, dirs, files in os.walk(root):
+        if name in files and slug in d:
+            return os.path.join(d, name)
+    return None
+
+
+# two models from two training runs; their probability maps are averaged
+WEIGHTS = [find_in("seg_r34.pt", "longer-training"), find_in("seg_r34.pt", "more-wells")]
 ARCH, MAX_WIDTH = "smp:resnet34", 1700
+print(WEIGHTS)
 WORK = "/kaggle/tmp/masks"
 os.makedirs(WORK, exist_ok=True)
 images = {os.path.basename(p)[:-4]: p for p in glob.glob(os.path.join(TEST_ROOT, "**", "*.tif"), recursive=True)}
@@ -92,9 +102,9 @@ import torch  # noqa: E402
 from curvetrace import seg  # noqa: E402
 
 device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
-model = seg.build_model(ARCH)
-model.load_state_dict(torch.load(WEIGHTS, map_location="cpu"))
-model.to(device).eval()
+models = []
+for w in WEIGHTS:
+    m = seg.build_model(ARCH); m.load_state_dict(torch.load(w, map_location="cpu")); models.append(m.to(device).eval())
 
 results, pending = {}, []
 t0 = time.time()
@@ -102,7 +112,11 @@ for k, iid in enumerate(sample.id):
     if iid not in images:
         results[iid] = "[]"
         continue
-    prob = seg.predict(model, data.load_image(images[iid]), strip=2048, max_width=MAX_WIDTH)
+    img = data.load_image(images[iid])
+    prob = np.zeros(img.shape[:2], np.uint16)
+    for m in models:
+        prob += seg.predict(m, img, strip=2048, max_width=MAX_WIDTH)
+    prob = (prob // len(models)).astype(np.uint8)
     path = os.path.join(WORK, f"{iid}.npz")
     np.savez(path, m=np.packbits(prob >= THR, axis=1), w=prob.shape[1])
     pending.append(pool.apply_async(link_one, ((iid, path, images[iid]),)))

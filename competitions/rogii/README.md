@@ -37,7 +37,7 @@ Validation uses 60 wells from batch 12 (random, seed 0), never used in training.
 | ResNet-34 U-Net, 2,200 wells, 14k steps (Kaggle GPU) | then-current | 0.525 |
 | same | loose chaining, min_len 700, redundant 0.6 | 0.643 |
 | same + shrink scans wider than 1,700 px | same | 0.653 |
-| ResNet-34, +36k steps | same | 0.671 |
+| ResNet-34, +36k steps (submission 2: **public LB 0.6525**, rank 90 of 200) | same | 0.671 |
 | ResNet-34, +36k steps on 3,740 wells | same | 0.674 |
 | **Average of the last two models** | same | **0.687** |
 

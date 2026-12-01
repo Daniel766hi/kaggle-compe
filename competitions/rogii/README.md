@@ -18,17 +18,32 @@ Turn scanned paper well logs into separate curve polylines.
 
 Validation uses 60 wells from batch 12 (random, seed 0), never used in training.
 
-| Run | Wells | Score |
-|---|---|---|
-| Linker on ground-truth masks, first version | 21 | 0.185 |
-| Linker on ground-truth masks, swing fix + pruning | 21 | 0.844 |
-| Full pipeline, first linker | 21 | 0.121 |
-| Full pipeline, current linker | 30 | 0.389 |
-| **Full pipeline, current linker** | **60** | **0.343** |
-| **Public leaderboard** (submission 1) | 300 | **0.3136** (rank 170 of 192 on 2026-11-30) |
+**Linker on ground-truth masks** (a ceiling on how well mask-to-curves can work):
 
-The segmenter was trained for 3,000 steps on CPU, using 60 wells from batches 1, 5 and 9 (about 1 % of the
-training data). With perfect masks the linker reaches 0.84, so the gap is mostly segmentation quality.
+| Linker version | Wells | Score |
+|---|---|---|
+| First version | 21 | 0.185 |
+| Swing fix + pruning | 60 | 0.789 |
+| Near-duplicate tracks kept (bundles of 8+ curves) | 60 | 0.821 |
+| Bounded duplicates + looser chaining | 60 | 0.845 |
+| Chaining without colour check, 1,000-row gap | 60 | 0.855 |
+| Colour layers (split the mask by ink colour); tried, rejected | 60 | 0.60–0.69 |
+
+**Full pipeline** (scan, then network, then linker):
+
+| Segmenter | Linker | Score |
+|---|---|---|
+| Tiny U-Net, 60 wells, CPU (submission 1: **public LB 0.3136**) | first | 0.343 |
+| ResNet-34 U-Net, 2,200 wells, 14k steps (Kaggle GPU) | then-current | 0.525 |
+| same | loose chaining, min_len 700, redundant 0.6 | 0.643 |
+| same + shrink scans wider than 1,700 px | same | 0.653 |
+| ResNet-34, +36k steps | same | 0.671 |
+| ResNet-34, +36k steps on 3,740 wells | same | 0.674 |
+| **Average of the last two models** | same | **0.687** |
+
+Where the rest goes: wells with bundles of 15+ curves (cement-bond logs) score about 0.45, and real curves that
+annotators did not trace still count as spurious. Even on perfect masks the linker stops at 0.855, so getting much
+higher needs per-curve identity from the model, not only a better binary mask.
 
 ## Next steps
 

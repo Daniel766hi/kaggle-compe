@@ -228,5 +228,12 @@ settings = d.settings.element
 uf = OxmlElement('w:updateFields'); uf.set(W('w:val'), 'true')
 settings.append(uf)
 
+for sp in body.iter(W('w:pgNumType')):
+    if sp.get(W('w:start')) == '3':
+        sp.set(W('w:start'), '2')
+for p in d.paragraphs:
+    if p.style.name == 'table of figures':
+        for t in p._p.iter(W('w:t')):
+            if t.text == '17': t.text = '13'
 d.save(OUT)
 print('saved', OUT)

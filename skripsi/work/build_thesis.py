@@ -75,6 +75,20 @@ def build_ch(items, ch, head_num=None):
                 lists[kind] = new_num(LIST_ABS)
             p = para('li14', text, ch); set_num(p, lists[kind])
             out.append(p)
+        elif kind == 'dat':
+            n = int(text); dd = DATA[n - 1]
+            lab = plain_p('**Datum %d (%s)**' % (n, dd[0]), align='left', line=240, before=120, after=60, left=709)
+            lab.find(W('w:pPr')).insert(0, OxmlElement('w:keepNext'))
+            out.append(lab)
+            q = dd[2].strip('\u201c\u201d')
+            lines = [x.strip() for x in q.replace(' \u2026 ', ' / \u2026 / ').split(' / ')]
+            qp = plain_p('', align='left', line=240, after=200, left=1418)
+            for i, ln in enumerate(lines):
+                if i:
+                    r = OxmlElement('w:r'); r.append(OxmlElement('w:br')); qp.append(r)
+                add_text(qp, '*' + ln + '*')
+            qp.find(W('w:pPr')).insert(0, OxmlElement('w:keepLines')); qp.find(W('w:pPr')).insert(0, OxmlElement('w:keepNext'))
+            out.append(qp)
         elif kind == 'h4':
             raise ValueError('h4 needs head_num')
         else:
@@ -82,12 +96,15 @@ def build_ch(items, ch, head_num=None):
     return out
 
 # ---------- generic paragraphs
-def plain_p(text, align='both', bold=False, italic_all=False, line=360, first=0, size=24, after=0, before=0):
+def plain_p(text, align='both', bold=False, italic_all=False, line=360, first=0, size=24, after=0, before=0, left=0):
     p = OxmlElement('w:p'); pPr = OxmlElement('w:pPr')
     sp = OxmlElement('w:spacing'); sp.set(W('w:before'), str(before)); sp.set(W('w:after'), str(after))
     sp.set(W('w:line'), str(line)); sp.set(W('w:lineRule'), 'auto'); pPr.append(sp)
-    if first:
-        ind = OxmlElement('w:ind'); ind.set(W('w:firstLine'), str(first)); pPr.append(ind)
+    if first or left:
+        ind = OxmlElement('w:ind')
+        if left: ind.set(W('w:left'), str(left))
+        if first: ind.set(W('w:firstLine'), str(first))
+        pPr.append(ind)
     jc = OxmlElement('w:jc'); jc.set(W('w:val'), align); pPr.append(jc)
     p.append(pPr)
     if italic_all: text = '*' + text + '*'
@@ -160,10 +177,16 @@ for k, t in _CH3:
     CH3T.append((k, t))
 
 refs = list(REFS)
-refs.insert(1, "Angelou, M. (1969). *I know why the caged bird sings*. Random House.")
+refs.insert(0, ABRAMS)
+refs.insert(2, "Angelou, M. (1969). *I know why the caged bird sings*. Random House.")
 
 # ---------- build new content
-new1, new2, new3 = build_ch(CH1, 1), build_ch(CH2, 2), build_ch(CH3T, 3)
+_ps = next(i for i, x in enumerate(CH2) if x == ('h2', 'Previous Studies'))
+CH2X = CH2[:_ps] + CH2_EXTRA + CH2[_ps:]
+CH1X = CH1 + CH1_EXTRA
+_ta = next(i for i, x in enumerate(CH3T) if x == ('h2', 'Technique of Analyzing Data'))
+CH3X = CH3T + CH3_EXTRA
+new1, new2, new3 = build_ch(CH1X, 1), build_ch(CH2X, 2), build_ch(CH3X, 3)
 new_refs = [para('ref', r, 0) for r in refs]
 
 def chapter_block(num_txt, title, items):
@@ -198,7 +221,9 @@ lof_sect = els[lof_sect_i]
 lot = [list_head('LIST OF TABLES')]
 for cap in ["Table 3.1 Characteristics of the Source of Data", "Table 3.2 Indicators of the Types of Feminist Ideology",
             "Table 3.3 Data Analysis Sheet", "Table 4.1 Data of the Study", "Table 4.2 Types of Feminist Ideology in the Poems",
-            "Table 4.3 Poetic Devices Representing Feminism in the Poems"]:
+            "Table 4.3 Poetic Devices Representing Feminism in the Poems",
+            "Table 4.4 Summary of the Representation of Feminism in Each Poem",
+            "Table 4.5 Comparison of the Present Study with Previous Studies"]:
     lot.append(list_entry(cap, cap))
 lot.append(page_break())
 for e in lot: els[lof_head_i].addprevious(e)
@@ -227,7 +252,13 @@ for p in d.paragraphs:
     if p.style is not None and p.style.name == 'table of figures':
         for t in p._p.iter(W('w:t')):
             if t.text == '17': t.text = str(PAGES.get('Figure 2.1', '13'))
+        if 'Conceptual' in ''.join(x.text or '' for x in p._p.iter(W('w:t'))): _last = p._p
+for cap in ["Figure 4.1 Distribution of the Types of Feminist Ideology in the Poems",
+            "Figure 4.2 Distribution of Poetic Devices in the Poems"][::-1]:
+    _last.addnext(list_entry(cap, cap))
 
+for t in body.iter(W('w:t')):
+    if t.text and t.text.startswith('Figure 2. '): t.text = t.text.replace('Figure 2. ', 'Figure 2.')
 settings = d.settings.element
 uf = OxmlElement('w:updateFields'); uf.set(W('w:val'), 'true'); settings.append(uf)
 d.save(OUT)

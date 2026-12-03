@@ -6,7 +6,8 @@ from docx.oxml import OxmlElement
 sys.path.insert(0, '.')
 from content import CH1, CH2, CH3, TABLES, REFS
 from content4 import *
-TABLES = dict(TABLES, **TABLES4)
+from content5 import *
+TABLES = dict(TABLES, **TABLES5)
 
 SRC, OUT = sys.argv[1], sys.argv[2]
 d = docx.Document(SRC)
@@ -66,10 +67,12 @@ def mk_run(text, italic=False, bold=False, size=24, font='Times New Roman'):
     return r
 
 def add_text(p, text, bold=False, size=24):
-    parts = re.split(r'(\*[^*]+\*)', text)
+    parts = re.split(r'(\*\*[^*]+\*\*|\*[^*]+\*)', text)
     for part in parts:
         if not part: continue
-        if part.startswith('*') and part.endswith('*'):
+        if part.startswith('**') and part.endswith('**'):
+            p.append(mk_run(part[2:-2], bold=True, size=size))
+        elif part.startswith('*') and part.endswith('*'):
             p.append(mk_run(part[1:-1], italic=True, bold=bold, size=size))
         else:
             p.append(mk_run(part, bold=bold, size=size))
@@ -127,16 +130,17 @@ def caption_plain(text):
     sp = OxmlElement('w:spacing'); sp.set(W('w:before'), '240'); sp.set(W('w:after'), '120')
     pPr.append(sp)
     kn = OxmlElement('w:keepNext'); pPr.insert(1, kn)
-    m = re.match(r'(Table \d\.\d)\s+(.*)', text)
+    m = re.match(r'((?:Table|Figure) \d\.\d)\s+(.*)', text)
     p.append(mk_run(m.group(1) + ' ', bold=True, size=24))
     add_text(p, m.group(2), size=24)
     return p
 
-def fig_para():
+def fig_para(img='framework.png', w=13.5):
     p = d.add_paragraph()
     p.alignment = 1
     p.paragraph_format.keep_with_next = True
-    p.add_run().add_picture('framework.png', width=Cm(13.5))
+    p.paragraph_format.space_before = Pt(6)
+    p.add_run().add_picture(img, width=Cm(w))
     el = p._p; body.remove(el)
     return el
 
@@ -167,6 +171,11 @@ def table_el(key):
                 jc = OxmlElement('w:jc'); jc.set(W('w:val'), 'center'); pPr.append(jc)
             p.append(pPr)
             add_text(p, val, bold=(ri == 0), size=21)
+            if ri == 0:
+                tcPr = c._tc.get_or_add_tcPr()
+                shd = OxmlElement('w:shd'); shd.set(W('w:val'), 'clear'); shd.set(W('w:color'), 'auto'); shd.set(W('w:fill'), 'D9D9D9')
+                tcPr.append(shd)
+                va = OxmlElement('w:vAlign'); va.set(W('w:val'), 'center'); tcPr.append(va)
     tw = [int(Cm(w * 15.5 / sum(spec['widths'])).twips) for w in spec['widths']]
     grid = t._tbl.tblGrid
     for gc, w in zip(grid.findall(W('w:gridCol')), tw):
@@ -190,7 +199,9 @@ def build(items, ch):
         if kind == 'fig':
             out.append(fig_para())
         elif kind == 'cap':
-            out.append(caption_fig(text) if not text.startswith('Table') else caption_plain(text))
+            out.append(caption_plain(text) if re.match(r'(Table|Figure) \d\.\d', text) else caption_fig(text))
+        elif kind == 'figimg':
+            out.append(fig_para(text, 14.5))
         elif kind == 'table':
             out.append(table_el(text))
             sp = copy.deepcopy(T['body']); strip_runs(sp); out.append(sp)  # spacer

@@ -56,7 +56,12 @@ X = np.load(find("icrops_X.npy"), mmap_mode="r")
 L = np.load(find("icrops_L.npy"), mmap_mode="r")
 ID = np.load(find("icrops_ID.npy"), mmap_mode="r")
 X, L, ID = np.ascontiguousarray(X), np.ascontiguousarray(L), np.ascontiguousarray(ID)
-print(f"{len(X)} crops", flush=True)
+# most crops hold a single curve; the "push apart" part of the loss needs two or more, so sample crops in
+# proportion to the number of curves they contain (capped)
+ncur = np.array([len(np.unique(i[(i > 0) & (i < 255)])) for i in ID])
+w = 1.0 + np.minimum(ncur, 8)
+w /= w.sum()
+print(f"{len(X)} crops; crops with 2+ curves: {(ncur >= 2).mean():.2f}", flush=True)
 
 # %% [markdown]
 # ## Model: the earlier segmenter plus E vector channels
@@ -102,7 +107,7 @@ def batch(idx):
 model.train()
 t0, run_s, run_e = time.time(), None, None
 for step in range(1, STEPS + 1):
-    xb, yb, vb, ib = batch(rng.integers(0, len(X), BATCH))
+    xb, yb, vb, ib = batch(rng.choice(len(X), BATCH, p=w))
     with torch.autocast("cuda"):
         out = model(xb)
     out = out.float()

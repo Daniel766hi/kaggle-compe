@@ -75,7 +75,7 @@ class Params:
     redundant: float = 0.6  # drop a fragment if this share of it lies within `rad` px of longer ones
     rad: int = 3
     # per-curve embeddings (a model head trained so that pixels of one curve have similar vectors)
-    emb_split: float = 1.0  # cut a run where the vector jumps by more than this between neighbouring pixels
+    emb_split: float = 1e9  # (off: splitting measured worse) cut a run where the vector jumps by more than this between neighbouring pixels
     w_emb: float = 8.0      # weight of the vector distance in the matching cost (px per unit)
     chain_emb: float = 1.5  # chain two fragments only if their vectors are closer than this
 

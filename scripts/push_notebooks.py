@@ -251,6 +251,21 @@ NOTEBOOKS = {
         "gpu": True,
         "internet": True,
     },
+    "rogii-icrops": {
+        "source": "notebooks/rogii_instance_crops.py",
+        "title": "Well-Log Curves: Crops with Per-Curve Labels",
+        "datasets": ["asimandia/rogii-wellbore-train", "rogii-curvetrace"],
+        "tags": ["computer vision", "image segmentation", "energy", "geology"],
+    },
+    "rogii-train-emb": {
+        "source": "notebooks/rogii_train_embed.py",
+        "title": "Well-Log Curves: Ink + Curve Identity Model",
+        "datasets": ["asimandia/rogii-wellbore-train", "asimandia/rogii-wellbore-test", "rogii-curvetrace"],
+        "kernels": ["well-log-curves-crops-with-per-curve-labels", "well-log-curve-segmenter-more-wells"],
+        "tags": ["computer vision", "image segmentation", "energy", "geology"],
+        "gpu": True,
+        "internet": True,
+    },
     "movies": {
         "source": "notebooks/movies_oscars_and_recommender.py",
         "title": "Predicting Best Picture + a Movie Recommender",

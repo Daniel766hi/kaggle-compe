@@ -266,6 +266,15 @@ NOTEBOOKS = {
         "gpu": True,
         "internet": True,
     },
+    "rogii-val-emb": {
+        "source": "notebooks/rogii_validate_embed.py",
+        "title": "Well-Log Curves: Identity Model Validation",
+        "datasets": ["asimandia/rogii-wellbore-train", "asimandia/rogii-wellbore-test", "rogii-curvetrace"],
+        "kernels": ["well-log-curves-ink-curve-identity-model"],
+        "tags": ["computer vision", "image segmentation", "energy", "geology"],
+        "gpu": True,
+        "internet": True,
+    },
     "movies": {
         "source": "notebooks/movies_oscars_and_recommender.py",
         "title": "Predicting Best Picture + a Movie Recommender",

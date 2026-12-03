@@ -1,0 +1,110 @@
+# %% [markdown]
+# # Curve ink + curve identity: validation (ROGII 2)
+#
+# Validates the model trained in "Ink + Curve Identity Model" (its weights are read from that notebook's
+# output) on the same 60 wells of batch 12, linking every well with and without the per-pixel vectors.
+#
+# The earlier segmenter only says *whether* a pixel is curve ink. Turning that mask into separate curves is
+# hardest where curves of the same colour cross, or where many curves run in a tight bundle. This model also
+# outputs an 8-number vector per pixel, trained so that pixels of one curve get similar vectors and different
+# curves distant ones (a discriminative loss). The curve tracker uses the vectors instead of ink colour when it
+# decides which run of ink continues which curve, and when it joins fragments.
+#
+# * **Start:** the weights of the best earlier segmenter (ResNet-34 U-Net), with one output channel added per
+#   vector component.
+# * **Crops:** from the notebook "Crops with Per-Curve Labels" (2,200 wells of batches 1–11).
+# * **Validation:** the same 60 wells of batch 12 as before, scored end to end with `metric.py`, with and
+#   without the vectors, on the same masks.
+
+# %%
+import glob
+import os
+import subprocess
+import sys
+import time
+from multiprocessing import get_context
+
+import numpy as np
+import pandas as pd
+
+subprocess.run([sys.executable, "-m", "pip", "install", "-q", "segmentation-models-pytorch==0.5.0"], check=True)
+
+
+def find(name, root="/kaggle/input"):
+    for d, dirs, files in os.walk(root):
+        if name in dirs or name in files:
+            return os.path.join(d, name)
+    return None
+
+
+def find_in(name, slug, root="/kaggle/input"):
+    for d, dirs, files in os.walk(root):
+        if name in files and slug in d:
+            return os.path.join(d, name)
+    return None
+
+
+CODE = os.path.dirname(find("curvetrace"))
+sys.path.insert(0, CODE)
+from curvetrace import data, link  # noqa: E402
+
+TRAIN_ROOT = os.path.dirname(find("train_curves_b01.csv"))
+sys.path.insert(0, os.path.dirname(find("metric.py")))
+OUT = "/kaggle/working"
+VAL_IDS = [l.strip() for l in open(os.path.join(CODE, "val_ids.txt")) if l.strip()]
+E, STEPS, BATCH, LR, LAMBDA, SEED = 8, 24000, 16, 2e-4, 1.0, 0
+rng = np.random.default_rng(SEED)
+
+# %%
+import segmentation_models_pytorch as smp  # noqa: E402
+import torch  # noqa: E402
+
+from curvetrace import seg  # noqa: E402
+
+device = torch.device("cuda")
+model = smp.Unet("resnet34", encoder_weights=None, in_channels=3, classes=1 + E)
+model.load_state_dict(torch.load(find_in("seg_emb_r34.pt", "identity-model"), map_location="cpu"))
+model.to(device).eval()
+
+# %% [markdown]
+# ## Validation on the 60 wells of batch 12
+#
+# Each well is linked twice on the same mask: with the vectors and without them (ink colour, as before).
+# The probability maps and the vectors are saved (compressed) for offline tuning.
+
+# %%
+import metric  # noqa: E402
+
+val_paths = {os.path.basename(p)[:-4]: p for p in glob.glob(os.path.join(TRAIN_ROOT, "**", "train_images_b12", "*.tif"), recursive=True)
+             if os.path.basename(p)[:-4] in set(VAL_IDS)}
+os.makedirs(os.path.join(OUT, "val_emb"), exist_ok=True)
+t0 = time.time()
+for iid in VAL_IDS:
+    prob, st = seg.predict_emb(model, data.load_image(val_paths[iid]), strip=2048, max_width=1700)
+    prob[prob < 8] = 0
+    np.savez_compressed(os.path.join(OUT, "val_emb", f"{iid}.npz"), p=prob, lin=st["lin"], e=st["e"],
+                        f=st["f"], w=st["w"], scale=st["scale"])
+print(f"val inference {time.time() - t0:.0f}s", flush=True)
+
+
+def link_val(args):
+    iid, use_emb = args
+    with np.load(os.path.join(OUT, "val_emb", f"{iid}.npz")) as d:
+        mask = (d["p"] >= 128).astype(np.uint8)
+        st = {k: d[k] for k in ("lin", "e")}; st.update(f=float(d["f"]), w=int(d["w"]), scale=float(d["scale"]))
+    emb = None
+    if use_emb:
+        ys, xs = np.nonzero(mask)
+        emb = seg.emb_lookup(st, ys, xs)
+    return iid, use_emb, data.dumps(link.mask_to_curves(mask, data.load_image(val_paths[iid]), emb=emb))
+
+
+with get_context("fork").Pool(4) as pool:
+    res = list(pool.imap_unordered(link_val, [(i, u) for i in VAL_IDS for u in (False, True)]))
+sol = pd.read_csv(os.path.join(TRAIN_ROOT, "train_curves_b12.csv"), dtype={"id": str})
+sol = sol[sol.id.isin(VAL_IDS)].reset_index(drop=True); sol["Usage"] = "Public"
+for use_emb in (False, True):
+    got = {i: c for i, u, c in res if u == use_emb}
+    sub = pd.DataFrame({"id": VAL_IDS, "curves": [got[i] for i in VAL_IDS]})
+    print(f"VALIDATION Curve-PQ on {len(sol)} wells, {'with' if use_emb else 'without'} vectors: "
+          f"{metric.score(sol, sub, 'id'):.4f}")

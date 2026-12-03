@@ -41,6 +41,23 @@ Validation uses 60 wells from batch 12 (random, seed 0), never used in training.
 | ResNet-34, +36k steps on 3,740 wells | same | 0.674 |
 | **Average of the last two models** (submission 3: **public LB 0.6630**, rank 91 of 203) | same | **0.687** |
 
+**Per-curve identity (embedding) rebuild:**
+
+| Experiment | Score |
+|---|---|
+| Ceiling: ground-truth masks, no vectors (current linker defaults) | 0.833 |
+| Ceiling: ground-truth masks + ideal vectors (one random vector per curve), runs split at vector jumps | 0.826 |
+| Ceiling: ground-truth masks + ideal vectors, used for matching and chaining only | **0.862** |
+| Identity model alone (own mask), without / with vectors | 0.650 / 0.647 |
+| Two-model mask + identity vectors replacing colour (w 8) | 0.681 |
+| Two-model mask + vectors only for chaining | 0.624 |
+| Two-model mask + vectors **and** ink colour (w 2 / 4 / 8 / 16 / 32) | 0.694 / 0.697 / 0.702 / **0.706** / 0.703 |
+
+The identity model is a ResNet-34 U-Net with 1 + 8 outputs (mask + vector), trained with a discriminative loss on
+22,000 crops whose labels come from the polylines (pixels shared by two curves are ignored). Its vectors add about
++0.02 over the two-model pipeline (0.687 → 0.706). In bundle logs 29–39 % of ink pixels belong to two or more
+curves, which caps what any identity signal can do there.
+
 Where the rest goes: wells with bundles of 15+ curves (cement-bond logs) score about 0.45, and real curves that
 annotators did not trace still count as spurious. Even on perfect masks the linker stops at 0.855, so getting much
 higher needs per-curve identity from the model, not only a better binary mask.

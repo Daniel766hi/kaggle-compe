@@ -12,6 +12,8 @@
 #    which pixels are curve ink. It is trained on
 #    crops from 2,200 wells sampled *inside the evaluation zone*, the only place where the labels are complete
 #    (training notebook: "Well-Log Curve Segmenter"). Unusually wide scans are shrunk to 1,700 px first.
+#    A third network (same encoder) adds an 8-number vector per pixel, trained so that pixels of one curve are
+#    close and different curves far apart; the tracker uses it, together with ink colour, to keep curves apart.
 # 2. **Linking.** Well-log curves are almost always single-valued in depth, so instead of skeletonising we
 #    walk the image row by row: each row is cut into runs of ink, open tracks claim the runs of the next
 #    row by position, predicted direction and ink colour (Hungarian assignment, runs may be shared where
@@ -58,7 +60,8 @@ def find_in(name, slug, root="/kaggle/input"):
 # two models from two training runs; their probability maps are averaged
 WEIGHTS = [find_in("seg_r34.pt", "longer-training"), find_in("seg_r34.pt", "more-wells")]
 ARCH, MAX_WIDTH = "smp:resnet34", 1700
-print(WEIGHTS)
+EMB_WEIGHTS = find_in("seg_emb_r34.pt", "identity-model")   # ink + curve-identity model: its vectors only
+print(WEIGHTS, EMB_WEIGHTS)
 WORK = "/kaggle/tmp/masks"
 os.makedirs(WORK, exist_ok=True)
 images = {os.path.basename(p)[:-4]: p for p in glob.glob(os.path.join(TEST_ROOT, "**", "*.tif"), recursive=True)}
@@ -81,7 +84,12 @@ def link_one(args):
     try:
         with np.load(mask_path) as d:
             mask = np.unpackbits(d["m"], axis=1, count=int(d["w"]))
-        curves = link.mask_to_curves(mask, data.load_image(img_path), PARAMS)
+            emb = None
+            if "lin" in d:
+                st = {"lin": d["lin"], "e": d["e"], "f": float(d["f"]), "w": int(d["sw"]), "scale": float(d["scale"])}
+                ys, xs = np.nonzero(mask)
+                emb = seg.emb_lookup(st, ys, xs)
+        curves = link.mask_to_curves(mask, data.load_image(img_path), PARAMS, emb=emb)
         return iid, data.dumps(curves)
     except Exception as e:      # a failed well is still written, as []
         print(f"{iid}: {e!r}", flush=True)
@@ -91,7 +99,9 @@ def link_one(args):
             os.remove(mask_path)
 
 
-pool = get_context("fork").Pool(max(1, os.cpu_count() - 1))
+from curvetrace import seg  # noqa: E402  (numpy helpers only; CUDA is first used after the fork)
+
+pool = get_context("fork").Pool(max(1, os.cpu_count() - 1), maxtasksperchild=20)
 
 # %% [markdown]
 # ## Segmentation on the GPU, linking on the CPU
@@ -105,6 +115,11 @@ device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
 models = []
 for w in WEIGHTS:
     m = seg.build_model(ARCH); m.load_state_dict(torch.load(w, map_location="cpu")); models.append(m.to(device).eval())
+emb_model = None
+if EMB_WEIGHTS:
+    import segmentation_models_pytorch as smp
+    emb_model = smp.Unet("resnet34", encoder_weights=None, in_channels=3, classes=9)
+    emb_model.load_state_dict(torch.load(EMB_WEIGHTS, map_location="cpu")); emb_model.to(device).eval()
 
 results, pending = {}, []
 t0 = time.time()
@@ -118,7 +133,11 @@ for k, iid in enumerate(sample.id):
         prob += seg.predict(m, img, strip=2048, max_width=MAX_WIDTH)
     prob = (prob // len(models)).astype(np.uint8)
     path = os.path.join(WORK, f"{iid}.npz")
-    np.savez(path, m=np.packbits(prob >= THR, axis=1), w=prob.shape[1])
+    extra = {}
+    if emb_model is not None:
+        _, st = seg.predict_emb(emb_model, img, strip=2048, max_width=MAX_WIDTH)
+        extra = dict(lin=st["lin"], e=st["e"], f=st["f"], sw=st["w"], scale=st["scale"])
+    np.savez(path, m=np.packbits(prob >= THR, axis=1), w=prob.shape[1], **extra)
     pending.append(pool.apply_async(link_one, ((iid, path, images[iid]),)))
     while sum(not r.ready() for r in pending) > 8:   # keep the disk queue short
         time.sleep(0.5)

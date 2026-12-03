@@ -76,9 +76,9 @@ class Params:
     rad: int = 3
     # per-curve embeddings (a model head trained so that pixels of one curve have similar vectors)
     emb_split: float = 1e9  # (off: splitting measured worse) cut a run where the vector jumps by more than this between neighbouring pixels
-    w_emb: float = 8.0      # weight of the vector distance in the matching cost (px per unit)
-    chain_emb: float = 1.5  # chain two fragments only if their vectors are closer than this
-    emb_with_color: bool = False  # with vectors, also keep the ink colour in the matching cost
+    w_emb: float = 16.0     # weight of the vector distance in the matching cost (px per unit)
+    chain_emb: float = 1e9  # (off: restricting chaining by vectors measured worse) chain two fragments only if their vectors are closer than this
+    emb_with_color: bool = True  # with vectors, also keep the ink colour in the matching cost
 
 
 def _emit(tr: Track, x0, x1, y, p: Params):

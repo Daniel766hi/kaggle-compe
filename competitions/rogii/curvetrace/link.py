@@ -78,6 +78,7 @@ class Params:
     emb_split: float = 1e9  # (off: splitting measured worse) cut a run where the vector jumps by more than this between neighbouring pixels
     w_emb: float = 8.0      # weight of the vector distance in the matching cost (px per unit)
     chain_emb: float = 1.5  # chain two fragments only if their vectors are closer than this
+    emb_with_color: bool = False  # with vectors, also keep the ink colour in the matching cost
 
 
 def _emit(tr: Track, x0, x1, y, p: Params):
@@ -118,6 +119,10 @@ def track_mask(mask: np.ndarray, image: np.ndarray | None = None, p: Params | No
     if emb is not None:
         ys, xs, xe, cols = split_runs(ys, xs, xe, emb, p.emb_split)
         w_feat = p.w_emb
+        if p.emb_with_color and image is not None:
+            # keep the ink colour as well: append it, scaled so that its weight stays p.w_color
+            col = image[ys, ((xs + xe) // 2)].astype(np.float32) * (p.w_color / max(p.w_emb, 1e-6))
+            cols = np.concatenate([cols, col], axis=1)
     elif image is not None:
         cols = image[ys, ((xs + xe) // 2)].astype(np.float32)
     else:

@@ -74,6 +74,10 @@ class Params:
     min_len: float = 700.0  # drop fragments whose polyline is shorter than this (px)
     redundant: float = 0.6  # drop a fragment if this share of it lies within `rad` px of longer ones
     rad: int = 3
+    # per-curve embeddings (a model head trained so that pixels of one curve have similar vectors)
+    emb_split: float = 1.0  # cut a run where the vector jumps by more than this between neighbouring pixels
+    w_emb: float = 8.0      # weight of the vector distance in the matching cost (px per unit)
+    chain_emb: float = 1.5  # chain two fragments only if their vectors are closer than this
 
 
 def _emit(tr: Track, x0, x1, y, p: Params):
@@ -88,11 +92,33 @@ def _emit(tr: Track, x0, x1, y, p: Params):
     tr.lx = tr.pts[-1][0]
 
 
-def track_mask(mask: np.ndarray, image: np.ndarray | None = None, p: Params | None = None):
-    """Return a list of tracks (each a list of (x, y) points and a mean colour)."""
+def split_runs(ys, xs, xe, emb: np.ndarray, thr: float):
+    """Cut runs where the per-pixel vector jumps (two touching curves), and average the vector over each piece.
+    `emb` holds one row per mask pixel in np.nonzero order, which is the order of the runs' pixels."""
+    n = xe - xs + 1
+    starts = np.concatenate([[0], np.cumsum(n)[:-1]])
+    jump = np.linalg.norm(emb[1:] - emb[:-1], axis=1) > thr
+    is_start = np.zeros(len(emb), bool); is_start[starts] = True
+    cut = np.flatnonzero(jump) + 1
+    cut = cut[~is_start[cut]]
+    new_starts = np.union1d(starts, cut)
+    parent = np.searchsorted(starts, new_starts, side="right") - 1
+    ends = np.concatenate([new_starts[1:], [len(emb)]])
+    x0 = xs[parent] + (new_starts - starts[parent])
+    x1 = x0 + (ends - new_starts) - 1
+    means = np.add.reduceat(emb, new_starts, axis=0) / (ends - new_starts)[:, None]
+    return ys[parent], x0, x1, means.astype(np.float32)
+
+
+def track_mask(mask: np.ndarray, image: np.ndarray | None = None, p: Params | None = None, emb=None):
+    """Return a list of tracks (each a list of (x, y) points and a mean colour, or a mean vector if `emb`)."""
     p = p or Params()
     ys, xs, xe = row_runs(mask)
-    if image is not None:
+    w_feat = p.w_color
+    if emb is not None:
+        ys, xs, xe, cols = split_runs(ys, xs, xe, emb, p.emb_split)
+        w_feat = p.w_emb
+    elif image is not None:
         cols = image[ys, ((xs + xe) // 2)].astype(np.float32)
     else:
         cols = np.zeros((len(ys), 3), np.float32)
@@ -123,7 +149,7 @@ def track_mask(mask: np.ndarray, image: np.ndarray | None = None, p: Params | No
                 dx = np.maximum(0, np.maximum(rx0[None, :] - pred[:, None], pred[:, None] - rx1[None, :]))
                 tcol = np.stack([t.color for t in active])
                 dc = np.linalg.norm(tcol[:, None, :] - rc[None, :, :], axis=2)
-                cost = np.where(ov, dx + p.w_color * dc, 1e6)
+                cost = np.where(ov, dx + w_feat * dc, 1e6)
                 ti, ri = linear_sum_assignment(cost)
                 assigned = {}
                 for i, j in zip(ti, ri):
@@ -219,7 +245,7 @@ def _dp(pts: np.ndarray, eps: float) -> np.ndarray:
     return pts[keep]
 
 
-def chain(tracks, p: Params):
+def chain(tracks, p: Params, feat_limit: float | None = None):
     """Chain fragments that continue each other; returns list of curves, each a list of point arrays."""
     items = sorted(tracks, key=lambda t: t.pts[0][1])
     starts = [(t.pts[0][1], t.pts[0][0], t.color) for t in items]
@@ -243,7 +269,7 @@ def chain(tracks, p: Params):
                     continue
                 dx = abs(sx - ex)
                 dcol = np.linalg.norm(sc - cur.color)
-                if dx <= p.chain_dx and dcol <= p.chain_color:
+                if dx <= p.chain_dx and dcol <= (p.chain_color if feat_limit is None else feat_limit):
                     c = dx + 0.2 * dcol + 0.3 * (sy - ey)
                     if c < bc:
                         best, bc = j, c
@@ -408,7 +434,8 @@ def color_labels(mask: np.ndarray, image: np.ndarray, p: Params, seed: int = 0):
     return ys, xs, lab[best[run_id]], len(centers) + 1
 
 
-def mask_to_curves(mask, image=None, p: Params | None = None, log=None):
+def mask_to_curves(mask, image=None, p: Params | None = None, log=None, emb=None):
+    """mask -> curves. `emb` (optional): one vector per mask pixel, in np.nonzero(mask) order."""
     import time
     p = p or Params()
     t = time.time()
@@ -422,6 +449,8 @@ def mask_to_curves(mask, image=None, p: Params | None = None, log=None):
             tracks += track_mask(sub, image, p)
         if log:
             log(f"layers={K}")
+    elif emb is not None:
+        tracks = track_mask(mask, image, p, emb=emb)
     else:
         tracks = track_mask(mask, image, p)
     n0 = len(tracks)
@@ -430,4 +459,4 @@ def mask_to_curves(mask, image=None, p: Params | None = None, log=None):
         log(f"pruned {n0} -> {len(tracks)}")
     if log:
         log(f"tracks={len(tracks)} track_s={time.time()-t:.0f}")
-    return to_polylines(chain(tracks, p), p)
+    return to_polylines(chain(tracks, p, feat_limit=p.chain_emb if emb is not None else None), p)

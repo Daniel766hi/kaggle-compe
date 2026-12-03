@@ -71,8 +71,15 @@ def main():
                                 f=st["f"], w=st["w"], scale=st["scale"])
             print(f"net {k + 1}/{len(todo)} {time.time() - t0:.0f}s", flush=True)
     modes = [m == "1" for m in A.modes.split(",")]
+    res = []
     with Pool(A.jobs, maxtasksperchild=10) as pool:
-        res = list(pool.imap_unordered(link_one, [(i, u, imgs[i]) for i in ids for u in modes]))
+        pending = [(i, u, pool.apply_async(link_one, ((i, u, imgs[i]),))) for i in ids for u in modes]
+        for i, u, r in pending:
+            try:
+                res.append(r.get(timeout=1800))
+            except Exception as e:  # a worker that died (e.g. out of memory): the well counts as empty
+                print(f"{i} vectors={u}: no result ({e!r})", flush=True)
+                res.append((i, u, "[]"))
     sys.path.insert(0, A.data)
     import metric
     sol = pd.read_csv(os.path.join(A.data, "train_curves_b12.csv"), dtype={"id": str})
